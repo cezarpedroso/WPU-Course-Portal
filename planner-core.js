@@ -13,8 +13,21 @@
     'Engineering - Industrial':'Engineering 3+2 (ISU) – Industrial',
     'Engineering - Mechanical':'Engineering 3+2 (ISU) – Mechanical',
     'Industrial Technology-Industrial Management':'Industrial Technology – Management of Technology Emphasis',
+    'Industrial Technology-Engineering Technology':'Industrial Technology – Engineering Technology Emphasis',
+    'Industrial Technology-Management of Technology':'Industrial Technology – Management of Technology Emphasis',
     'Mathematics-Applied':'Applied Mathematics',
-    'Mathematics-General':'General Mathematics'
+    'Mathematics-General':'General Mathematics',
+    'Biology-Bachelor of Science':'Biology (BS)',
+    'Creative Arts - Fine Arts':'Creative Arts – Fine Arts Emphasis',
+    'Creative Arts - Theatre':'Creative Arts – Theatre Emphasis',
+    'Elementary Education':'Elementary Education (K-6) #102',
+    'Elementary Education (K-6) w/ Reading (K-8)':'Elementary Education (K-6) #102',
+    'Elementary Education (K-6) w/ Spec Ed (K-8)':'Elementary Education (K-6) #102',
+    'Entrepreneurship and Small Business Management':'Entrepreneurship & Small Business Management',
+    'Nursing - Pre-Licensure':'Nursing – 4-Year Pre-Licensure BSN',
+    'Nursing - RN to BSN':'Nursing – RN-BSN (online)',
+    'Sociology-Criminology':'Sociology – Criminology Emphasis',
+    'Sociology-General':'Sociology – General Emphasis'
   });
   const levelNames={1:'Freshman',2:'Sophomore',3:'Junior',4:'Senior',5:'Graduate'};
   const seasons={FA:'Fall',SP:'Spring',SU:'Summer'};
@@ -58,9 +71,13 @@
   }
   function mapCourses(major,degreeMap,catalog,degreePlans){return programCourses(major,degreeMap,catalog,degreePlans)}
   function requirementSources(courseCode,degreeMap,catalog){return (degreeMap.programs||[]).filter(program=>program.kind==='Major'||program.kind==='Minor').flatMap(program=>{const match=programCourses(program,degreeMap,catalog).find(item=>item.code===courseCode);return match?[{program:program.name,kind:program.kind,requirementType:match.requirementType}]:[]})}
-  function sameTermRecords(enrollment,major,term){const terms=enrollment?.majors?.[major]?.terms||{};return Object.entries(terms).filter(([candidate])=>candidate.slice(0,2)===String(term||'').slice(0,2)).sort((a,b)=>termOrder(a[0])-termOrder(b[0]))}
+  function sourceRecords(enrollment,major){const terms=enrollment?.majors?.[major]?.terms||{};return Object.entries(terms).sort((a,b)=>termOrder(a[0])-termOrder(b[0]))}
+  function sameTermRecords(enrollment,major,term){return sourceRecords(enrollment,major).filter(([candidate,entry])=>candidate.slice(0,2)===String(term||'').slice(0,2)&&entry?.includedInForecast!==false)}
+  function academicStandingAvailable(enrollment){return enrollment?.validation?.academicStandingAvailable!==false}
   function forecast(enrollment,major,term,level){
-    const values=sameTermRecords(enrollment,major,term).map(([,entry])=>level?(Number(entry.levels?.[level])||0):Number(entry.headcount)||0).slice(-4);
+    const records=sameTermRecords(enrollment,major,term).slice(-4);
+    if(level&&(!academicStandingAvailable(enrollment)||records.some(([,entry])=>!Object.prototype.hasOwnProperty.call(entry.levels||{},level))))return null;
+    const values=records.map(([,entry])=>level?Number(entry.levels[level]):Number(entry.headcount)||0);
     if(!values.length)return 0;
     const average=values.reduce((sum,value)=>sum+value,0)/values.length;
     if(values.length===1)return Math.round(average);
@@ -70,7 +87,7 @@
   }
   function courseDemand(enrollment,degreeMap,degreePlans,courseCode,term,catalog){
     const sources=requirementSources(courseCode,degreeMap,catalog),majorSources=sources.filter(source=>source.kind==='Major'),minorSources=sources.filter(source=>source.kind==='Minor'),sourceByProgram=new Map(majorSources.map(source=>[source.program,source]));
-    const contributions=[],unsequencedPrograms=new Set(),seenEnrollmentLabels=new Set();
+    const contributions=[],unsequencedPrograms=new Set(),missingCohortPrograms=new Set(),seenEnrollmentLabels=new Set();
     for(const enrollmentMajor of Object.keys(enrollment?.majors||{})){
       if(seenEnrollmentLabels.has(enrollmentMajor))continue;
       seenEnrollmentLabels.add(enrollmentMajor);
@@ -79,13 +96,15 @@
       const placement=placementFor(program.name,courseCode,degreePlans);
       if(!placement||!placement.year){unsequencedPrograms.add(program.name);continue}
       if(!termMatches(placement.terms,term))continue;
-      contributions.push({enrollmentMajor,program:program.name,students:forecast(enrollment,enrollmentMajor,term,placement.year)});
+      const students=forecast(enrollment,enrollmentMajor,term,placement.year);
+      if(students===null){missingCohortPrograms.add(program.name);continue}
+      contributions.push({enrollmentMajor,program:program.name,students});
     }
-    return {students:contributions.length?contributions.reduce((sum,item)=>sum+item.students,0):null,contributions,majorPrograms:[...new Set(majorSources.map(source=>source.program))],minorPrograms:[...new Set(minorSources.map(source=>source.program))],unsequencedPrograms:[...unsequencedPrograms],minorDemandAvailable:false};
+    return {students:missingCohortPrograms.size?null:contributions.length?contributions.reduce((sum,item)=>sum+item.students,0):null,contributions,majorPrograms:[...new Set(majorSources.map(source=>source.program))],minorPrograms:[...new Set(minorSources.map(source=>source.program))],unsequencedPrograms:[...unsequencedPrograms],missingCohortPrograms:[...missingCohortPrograms],minorDemandAvailable:false};
   }
   function roomFits(room,course,students){const target=Math.min(Math.max(1,Number(course.seats)||1),Number(students)||0),needs=String(course.features||'').toLowerCase().split(',').map(value=>value.trim()).filter(Boolean),haystack=(String(room.room||'')+' '+String(room.building||'')+' '+String(room.features||'')).toLowerCase();return target>0&&room.planningEligible!==false&&Number(room.capacity)>0&&Number(room.capacity)>=target&&needs.every(need=>haystack.includes(need))}
   function fitRoom(rooms,course,students){return (rooms||[]).filter(room=>roomFits(room,course,students)).sort((a,b)=>Number(a.capacity)-Number(b.capacity))[0]||null}
   function classroomDiagnostics(rooms){const all=rooms||[];return {total:all.length,missingCapacity:all.filter(room=>!(Number(room.capacity)>0)).length,restricted:all.filter(room=>room.planningEligible===false).length,availabilityProvided:false}}
   function calculateCourse(enrollment,major,term,rooms,course){const cohort=course.cohort||course.recommended?.year||course.level||course.courseLevel,students=Math.round(forecast(enrollment,major,term,cohort)*(Number(course.rate)||0));return {students,sections:Math.ceil(students/Math.max(1,Number(course.seats)||1)),room:fitRoom(rooms,course,students)}}
-  return {aliases,normalize,nextTerm,termOrder,seasonName,catalogLevel,programFor,enrollmentMappingCoverage,includedPrograms,programCourses,mapCourses,placementFor,termMatches,requirementSources,sameTermRecords,forecast,courseDemand,roomFits,fitRoom,classroomDiagnostics,calculateCourse};
+  return {aliases,normalize,nextTerm,termOrder,seasonName,catalogLevel,programFor,enrollmentMappingCoverage,includedPrograms,programCourses,mapCourses,placementFor,termMatches,requirementSources,sourceRecords,sameTermRecords,academicStandingAvailable,forecast,courseDemand,roomFits,fitRoom,classroomDiagnostics,calculateCourse};
 });
