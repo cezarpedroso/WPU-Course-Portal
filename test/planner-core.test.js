@@ -22,6 +22,7 @@ test('advances terms through the academic calendar',()=>{
 test('matches enrollment majors to their Degree Map program',()=>{
   assert.equal(core.programFor('Accounting',degreeMap).name,'Accounting');
   assert.equal(core.programFor('Applied Computer Science - Computer Science',degreeMap).name,'Computer Science (Applied Computer Science)');
+  assert.equal(core.programFor('Industrial Technology-Engineering Technology',degreeMap).name,'Industrial Technology – Engineering Technology Emphasis');
   assert.equal(core.programFor('Major Undecided',degreeMap),null);
 });
 
@@ -49,14 +50,15 @@ test('maps Mechanical Engineering to its official 3+2 degree-map program',()=>{
   assert.equal(core.programFor('Master of Sport Management',degreeMap),null);
 });
 
-test('keeps pivot detail values out of the major list and preserves Mechanical source counts',()=>{
-  assert.equal(enrollment.majors.GR,undefined);
-  assert.equal(enrollment.majors.DC,undefined);
-  assert.equal(enrollment.majors.Postgraduate,undefined);
-  assert.equal(enrollment.majors['Engineering - Mechanical'].reportedTotal,undefined);
+test('keeps raw enrollment aggregates de-identified and preserves Mechanical source counts',()=>{
+  assert.equal(enrollment.validation.duplicateStudentProgramTermRows,5);
+  assert.equal(enrollment.validation.academicStandingAvailable,false);
+  assert.equal(enrollment.institutionTerms.FA2026.headcount,1331);
+  assert.equal(enrollment.majors['Engineering - Mechanical'].programId,'124');
   const term=enrollment.majors['Engineering - Mechanical'].terms.FA2026;
-  assert.equal(term.headcount,201);
-  assert.equal(Object.values(term.levels).reduce((sum,value)=>sum+value,0),201);
+  assert.equal(term.headcount,28);
+  assert.equal(term.levels,undefined);
+  assert.equal(enrollment.majors['Engineering - Mechanical'].terms.SP2027.includedInForecast,false);
 });
 
 test('reports enrollment labels that need an explicit program mapping',()=>{
@@ -65,10 +67,10 @@ test('reports enrollment labels that need an explicit program mapping',()=>{
   assert.ok(coverage.unmappedLabels.includes('Master of Sport Management'));
 });
 
-test('forecasts Spring Accounting enrollment from same-term history',()=>{
-  assert.equal(core.forecast(enrollment,'Accounting','SP2027'),222);
-  assert.equal(core.forecast(enrollment,'Accounting','SP2027','Freshman'),50);
-  assert.equal(core.forecast(enrollment,'Accounting','SP2027','Sophomore'),75);
+test('forecasts completed same-term enrollment and does not invent academic standing',()=>{
+  assert.equal(core.forecast(enrollment,'Accounting','SP2028'),35);
+  assert.equal(core.forecast(enrollment,'Accounting','SP2028','Freshman'),null);
+  assert.deepEqual(core.sameTermRecords(enrollment,'Engineering - Mechanical','SP2028').map(([term])=>term),['SP2023','SP2024','SP2025','SP2026']);
 });
 
 test('selects the smallest classroom meeting capacity and feature needs',()=>{
@@ -84,7 +86,8 @@ test('selects the smallest classroom meeting capacity and feature needs',()=>{
 
 test('calculates demand, sections, and a room recommendation together',()=>{
   const course={level:'Sophomore',rate:.5,seats:24,features:''};
-  const result=core.calculateCourse(enrollment,'Accounting','SP2027',[{room:'MTC 103',capacity:24}],course);
+  const fixture={validation:{academicStandingAvailable:true},majors:{Accounting:{terms:{SP2026:{headcount:76,levels:{Sophomore:76}}}}}};
+  const result=core.calculateCourse(fixture,'Accounting','SP2027',[{room:'MTC 103',capacity:24}],course);
   assert.deepEqual(result,{students:38,sections:2,room:{room:'MTC 103',capacity:24}});
 });
 
@@ -109,6 +112,15 @@ test('withholds course demand when the official program placement is absent',()=
   const result=core.courseDemand(fixture,map,{programs:{}},'APCS 201','SP2027');
   assert.equal(result.students,null);
   assert.deepEqual(result.unsequencedPrograms,['Program A']);
+});
+
+test('withholds course demand when official sequencing exists but academic standing is absent',()=>{
+  const map={programs:[{id:'major-a',name:'Program A',kind:'Major',inc:[],items:[{t:'c',codes:['APCS 201'],title:'Programming Fundamentals'}]}],courses:{'APCS 201':{code:'APCS 201',title:'Programming Fundamentals'}}};
+  const fixture={validation:{academicStandingAvailable:false},majors:{'Program A':{terms:{SP2026:{headcount:10}}}}};
+  const plans={programs:{'Program A':{courses:{'APCS 201':{year:'Freshman',terms:['Spring']}}}}};
+  const result=core.courseDemand(fixture,map,plans,'APCS 201','SP2027');
+  assert.equal(result.students,null);
+  assert.deepEqual(result.missingCohortPrograms,['Program A']);
 });
 
 test('does not recommend classrooms without capacity or with an explicit inventory restriction',()=>{

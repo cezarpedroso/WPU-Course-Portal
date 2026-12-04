@@ -2,6 +2,6 @@
   "name": "wpu-course-portal",
   "private": true,
   "scripts": {
-    "test": "node --test"
+    "test": "node --test && python -m unittest discover -s test -p \"test_*.py\""
   }
 }
